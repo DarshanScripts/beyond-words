@@ -33,6 +33,44 @@ function clean(value: unknown, max: number): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
 
+async function claudeSentence(model: string, key: string, input: string): Promise<string> {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({
+      model,
+      max_tokens: 160,
+      system: SYSTEM_PROMPT,
+      messages: [{ role: "user", content: input }],
+      output_config: {
+        format: {
+          type: "json_schema",
+          schema: {
+            type: "object",
+            properties: { text: { type: "string" } },
+            required: ["text"],
+            additionalProperties: false,
+          },
+        },
+      },
+    }),
+  });
+  if (!res.ok) throw new Error(`Anthropic responded ${res.status}`);
+  const data: unknown = await res.json();
+  if (data && typeof data === "object" && "content" in data && Array.isArray(data.content)) {
+    const block = data.content.find((item) => item?.type === "text");
+    if (typeof block?.text === "string") {
+      const sentence: unknown = JSON.parse(block.text);
+      if (sentence && typeof sentence === "object" && "text" in sentence) {
+        const text = clean(sentence.text, 300);
+        if (text) return text;
+      }
+    }
+  }
+  throw new Error("Missing Claude sentence");
+}
+
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as {
     tokens?: unknown;
@@ -57,8 +95,10 @@ export async function POST(request: Request) {
   const question = body?.question === "yn" || body?.question === "wh" ? body.question : null;
   const negation = body?.negation === true;
 
-  const { OPENROUTER_API_KEY, LLM_MODEL } = process.env;
-  if (!OPENROUTER_API_KEY || !LLM_MODEL) {
+  const { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, LLM_MODEL } = process.env;
+  const direct = LLM_MODEL?.startsWith("claude-");
+  const key = direct ? ANTHROPIC_API_KEY : OPENROUTER_API_KEY;
+  if (!key || !LLM_MODEL) {
     return Response.json({ text: fallback(tokens), fallback: true });
   }
 
@@ -72,9 +112,10 @@ export async function POST(request: Request) {
   ].join("\n");
 
   try {
+    if (direct) return Response.json({ text: await claudeSentence(LLM_MODEL, key, input) });
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(TIMEOUT_MS),
       body: JSON.stringify({
         model: LLM_MODEL,

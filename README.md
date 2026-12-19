@@ -32,7 +32,7 @@ The other side needs no app and no account. They open a link and tap **Join**.
 - 33 signs: greetings, appointments, times, numbers 1–10, symptoms
 - Continuous signing: a short stop in the air separates two signs
 - Raised brows make a question, a head shake makes a negation
-- Optional "confirm before speaking", or simply type a sentence instead
+- A text box to type a sentence instead of signing
 - German and English interface
 
 The demo is a doctor's appointment, but the idea is general: order food, book a taxi, call the hairdresser.
@@ -50,9 +50,16 @@ cd sign && python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./run.sh            # Windows: .\run.cmd
 ```
 
-The script starts the sign service, the web app and the phone tunnel, opens the caller page and prints the link for the phone. `./stop.sh` stops everything.
+On Windows (Git Bash): `ln -s` makes a copy, so keep `web/.env` in sync with `.env` by hand (or just copy it again after edits). The Python step is `cd sign && py -3.12 -m venv .venv && .venv/Scripts/pip install -r requirements.txt`. Without an NVIDIA GPU, delete the `--extra-index-url` line in `sign/requirements.txt` and use `torch==2.14.1` (CPU is enough to run the model; a GPU only speeds up training).
 
-`.env` keys: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `ELEVEN_LABS_API_KEY`, `ELEVEN_LABS_VOICE_ID`, `OPENROUTER_API_KEY`, `LLM_MODEL`, `NGROK_AUTH_TOKEN`.
+The script starts the sign service, the web app and the phone tunnel, opens the caller page and prints the link for the phone. `./stop.sh` stops everything. The trained sign model is in the repo (`sign/models/`), so nothing needs training.
+
+`.env` keys: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `ELEVEN_LABS_API_KEY`, `ELEVEN_LABS_VOICE_ID`, `LLM_MODEL`, `NGROK_AUTH_TOKEN`, and the key for the sentence model:
+
+- `LLM_MODEL=claude-haiku-5-5` (any model ID starting with `claude-`) calls the Anthropic API directly and needs `ANTHROPIC_API_KEY`.
+- Any other `LLM_MODEL` (for example `google/gemma-4-31b-it`) goes through OpenRouter and needs `OPENROUTER_API_KEY`.
+
+`ELEVEN_LABS_VOICE_ID=aTTiK3YzK3dXETpuDE2h` is "Ben", a native German male voice from the ElevenLabs library.
 
 No camera at hand? Open `http://localhost:3000/?mock=1` and tap the signs instead (this is what the screenshot above shows).
 
@@ -64,7 +71,7 @@ No camera at hand? Open `http://localhost:3000/?mock=1` and tap the signs instea
 | Call | LiveKit (WebRTC) |
 | Hand, body and face tracking | MediaPipe, in the browser |
 | Sign recognition | PyTorch 1D-CNN behind FastAPI (`sign/`) |
-| Signs → sentence | Gemma via OpenRouter |
+| Signs → sentence | Claude Haiku (Anthropic API), or Gemma via OpenRouter |
 | Voice and live captions | ElevenLabs TTS and Scribe |
 
 ## Project layout
