@@ -84,6 +84,7 @@ sign/   sign recognition service, training script and the trained model
 ## Limits
 
 - The model knows 33 signs and was trained on one signer, so it makes mistakes with other people.
+- In a separate recording session with the same signer, the model recognised 66 of 80 signs (82.5%).
 - It recognises single signs, not full DGS grammar.
 - It needs internet: the call, the voice and the sentence model are cloud services.
 
