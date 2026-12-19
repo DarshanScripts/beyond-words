@@ -23,10 +23,9 @@ const SignCamera = dynamic(() => import("@/components/SignCamera"), {
 const UNCERTAIN = "?";
 const SIGN_OFFLINE: SignStatus = { state: "rest", fps: 0, online: false };
 // Signers lower their hands between signs: Lane B measured 2.5 s between signs (median), up to ~4.6 s.
-// 4 s gives time to think between signs; Enter sends at once.
-const SENTENCE_DELAY_MS = 4000;
+// 3.5 s gives time to think between signs; Enter sends at once.
+const SENTENCE_DELAY_MS = 3500;
 const HISTORY_TURNS = 6;
-const PILL = "h-8 shrink-0 cursor-pointer rounded-full px-4 text-sm font-medium transition duration-200 ease-out-soft active:scale-[0.97]";
 const MOCK_LABELS = [...labels.p0, ...labels.p1, UNCERTAIN];
 const MOCK_FLAGS: {
   key: "flagYesNo" | "flagWh" | "flagNegation";
@@ -50,8 +49,6 @@ export default function SignerPage() {
   const [chips, setChips] = useState<Token[]>([]);
   const [mockFlags, setMockFlags] = useState<Pick<Token, "question" | "negation">>({});
   const [signStatus, setSignStatus] = useState<SignStatus>(SIGN_OFFLINE);
-  const [confirm, setConfirm] = useState(false);
-  const [preview, setPreview] = useState<{ id: string; text: string } | null>(null);
   const session = useRef<Session | null>(null);
   const nextId = useRef(0);
   const pending = useRef<{
@@ -59,8 +56,7 @@ export default function SignerPage() {
     timer?: ReturnType<typeof setTimeout>;
   }>({ chips: [] });
   const history = useRef<Turn[]>([]);
-  const confirmRef = useRef(false);
-  const previewRef = useRef<{ id: string; text: string } | null>(null);
+  const chipsRow = useRef<HTMLSpanElement>(null);
   const { t } = useI18n();
   const profileName = useProfileName();
   const mock = useMockMode();
@@ -71,6 +67,12 @@ export default function SignerPage() {
       .slice(-HISTORY_TURNS)
       .map(({ who, text }) => ({ who, text }));
   }, [captions]);
+
+  // Chips stay on one line; keep the newest one in view when the row overflows.
+  useEffect(() => {
+    const row = chipsRow.current;
+    if (row) row.scrollLeft = row.scrollWidth;
+  }, [chips]);
 
   function updateChips(next: Token[]) {
     clearTimeout(pending.current.timer);
@@ -105,7 +107,6 @@ export default function SignerPage() {
     const negation = real.some((c) => c.negation);
     updateChips([]);
     setMockFlags({});
-    discardPreview();
     const owner = session.current;
     if (!gloss.length || !owner?.voice) return;
     const id = `me-${nextId.current++}`;
@@ -130,8 +131,7 @@ export default function SignerPage() {
         return;
       }
       setCaptions((list) => list.map((c) => (c.id === id ? { ...c, text } : c)));
-      if (confirmRef.current) showPreview({ id, text });
-      else await speakCaption(id, text);
+      await speakCaption(id, text);
     } catch (err) {
       console.error(err);
       setCaptions((list) => list.filter((c) => c.id !== id));
@@ -139,34 +139,10 @@ export default function SignerPage() {
     }
   }
 
-  // Confirm mode: the sentence waits as a preview until it is confirmed or discarded.
-  function showPreview(next: { id: string; text: string } | null) {
-    previewRef.current = next;
-    setPreview(next);
-  }
-
-  function discardPreview() {
-    const id = previewRef.current?.id;
-    if (!id) return;
-    showPreview(null);
-    setCaptions((list) => list.filter((c) => c.id !== id));
-  }
-
-  function speakPreview() {
-    const current = previewRef.current;
-    if (!current) return;
-    showPreview(null);
-    void speakCaption(current.id, current.text);
-  }
-
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-    if (!pending.current.chips.length) {
-      if (!preview) return;
-      if (e.key === "Enter") speakPreview();
-      else if (e.key === "Escape") discardPreview();
-      else return;
-    } else if (e.key === "Enter") void sendChips();
+    if (!pending.current.chips.length) return;
+    if (e.key === "Enter") void sendChips();
     else if (e.key === "Backspace") updateChips(pending.current.chips.slice(0, -1));
     else if (e.key === "Escape") updateChips([]);
     else return;
@@ -186,7 +162,6 @@ export default function SignerPage() {
     setChips([]);
     setMockFlags({});
     setSignStatus(SIGN_OFFLINE);
-    discardPreview();
     setPhase("idle");
     setTheirTrack(null);
     setMyTrack(null);
@@ -380,64 +355,35 @@ export default function SignerPage() {
               ) : null}
             </div>
           )}
-          <div className="flex min-h-16 items-center gap-3 px-3 pt-3 pb-1">
-            <span className="shrink-0 text-sm text-muted">{t("recognizedSigns")}</span>
-            {chips.length ? (
-              <>
-                <span data-chips className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {chips.map((chip, i) => (
-                    <span
-                      key={i}
-                      className={`animate-rise flex items-center gap-1.5 rounded-full px-3 py-1 font-mono text-xs tracking-wide ${
-                        chip.label === UNCERTAIN ? "bg-sunken text-faint" : "bg-accent/10 text-accent"
-                      }`}
-                    >
-                      <span>{chip.label}</span>
-                      {chip.question ? (
-                        <span title={t(chip.question === "yn" ? "flagYesNo" : "flagWh")} className="rounded-full bg-accent px-1.5 text-[10px] text-white">
-                          {chip.question === "yn" ? "?" : "W?"}
-                        </span>
-                      ) : null}
-                      {chip.negation ? (
-                        <span title={t("flagNegation")} className="rounded-full bg-danger px-1.5 text-[10px] text-white">
-                          ¬
-                        </span>
-                      ) : null}
+          {/* Fixed height, one line: the camera above never changes size, however many signs come in. */}
+          <div className="flex h-16 shrink-0 items-center gap-3 px-3 pt-3 pb-1">
+            <span className="shrink-0 whitespace-nowrap text-sm text-muted">{t("recognizedSigns")}</span>
+            <span
+              data-chips
+              ref={chipsRow}
+              className="flex min-w-0 flex-1 flex-nowrap gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {chips.map((chip, i) => (
+                <span
+                  key={i}
+                  className={`animate-rise flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 font-mono text-xs tracking-wide ${
+                    chip.label === UNCERTAIN ? "bg-sunken text-faint" : "bg-accent/10 text-accent"
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  {chip.question ? (
+                    <span title={t(chip.question === "yn" ? "flagYesNo" : "flagWh")} className="rounded-full bg-accent px-1.5 text-[10px] text-white">
+                      {chip.question === "yn" ? "?" : "W?"}
                     </span>
-                  ))}
+                  ) : null}
+                  {chip.negation ? (
+                    <span title={t("flagNegation")} className="rounded-full bg-danger px-1.5 text-[10px] text-white">
+                      ¬
+                    </span>
+                  ) : null}
                 </span>
-                <span className="hidden shrink-0 text-xs text-faint xl:block">{t("chipKeys")}</span>
-              </>
-            ) : preview ? (
-              <>
-                <span className="h-px flex-1 bg-line" />
-                <span className="hidden text-xs text-faint xl:block">{t("confirmKeys")}</span>
-                <button type="button" onClick={discardPreview} className={`${PILL} border border-line text-muted hover:text-ink`}>
-                  <span>{t("discard")}</span>
-                </button>
-                <button type="button" onClick={speakPreview} className={`${PILL} bg-accent text-white hover:brightness-110`}>
-                  <span>{t("say")}</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="h-px flex-1 bg-line" />
-                <span className="font-mono text-xs text-faint">{t("noneYet")}</span>
-              </>
-            )}
-            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-muted">
-              <input
-                type="checkbox"
-                checked={confirm}
-                onChange={(e) => {
-                  confirmRef.current = e.target.checked;
-                  setConfirm(e.target.checked);
-                  if (!e.target.checked) discardPreview();
-                }}
-                className="size-4 accent-accent"
-              />
-              <span>{t("confirmMode")}</span>
-            </label>
+              ))}
+            </span>
           </div>
         </section>
 
@@ -463,7 +409,6 @@ export default function SignerPage() {
 
           <Captions
             captions={captions}
-            awaitingId={preview?.id}
             empty={
               <p className="max-w-xs text-base text-muted">
                 {connected ? t("emptyConnected") : phase === "idle" ? t("emptyIdle") : t("emptyCalling", { name: contactName })}
